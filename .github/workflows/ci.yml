@@ -180,3 +180,34 @@ jobs:
           assert response.json() == {'status': 'ok'}
           print('CI_HEALTH_OK')
           "
+
+      - name: Smoke test demo sessions on PostgreSQL
+        env:
+          DJANGO_STATIC_ROOT: /tmp/student-satisfaction-static-production-ci
+        run: |
+          python manage.py shell -c "
+          from django.test import Client
+          from django.test.utils import setup_test_environment
+          from predictor.models import StudentFeedback
+
+          setup_test_environment()
+          first = Client(HTTP_HOST='portfolio.example')
+          second = Client(HTTP_HOST='portfolio.example')
+          for visitor in (first, second):
+              assert visitor.post('/demo/', secure=True).url == '/dashboard/'
+              assert visitor.get('/dashboard/', secure=True).context['total_feedbacks'] == 0
+
+          saved_predictions = StudentFeedback.objects.count()
+          response = first.post('/predict/', {
+              'qualite_enseignement': '7',
+              'charge_travail': '4',
+              'interactivite': '7',
+              'type_cours': 'présentiel',
+              'niveau_etudiant': 'L1',
+          }, secure=True)
+          assert response.context['prediction_result']['prediction'] == 1
+          assert first.get('/dashboard/', secure=True).context['total_feedbacks'] == 1
+          assert second.get('/dashboard/', secure=True).context['total_feedbacks'] == 0
+          assert StudentFeedback.objects.count() == saved_predictions
+          print('CI_DEMO_SESSION_OK')
+          "

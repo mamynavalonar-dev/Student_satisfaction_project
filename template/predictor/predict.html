@@ -31,10 +31,12 @@
                 <div class="card-body">
                     <form method="post" id="predictionForm">
                         {% csrf_token %}
+                        {{ form.non_field_errors }}
                         {% for field in form %}
                         <div class="mb-3">
                             <label for="{{ field.id_for_label }}" class="form-label">{{ field.label|localized_display }}</label>
                             {{ field }}
+                            {{ field.errors }}
                             {% if field.help_text %}
                             <div class="form-text">{{ field.help_text }}</div>
                             {% endif %}
@@ -68,6 +70,10 @@
                             {% trans "Confiance" %} : {{ prediction_result.prediction_probability|floatformat:1 }}%
                         </h3>
                     </div>
+
+                    {% if demo_mode %}
+                    <p class="text-muted small">{% trans "Cette prédiction est comptée dans votre session de démo. Les saisies restent hors de l’historique partagé." %}</p>
+                    {% endif %}
 
                     <div class="mb-4">
                         <label class="form-label">{% trans "Confiance" %} de la prédiction:</label>

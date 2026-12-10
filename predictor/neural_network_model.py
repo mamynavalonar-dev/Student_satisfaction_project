@@ -21,7 +21,12 @@ from sklearn.metrics import (
     precision_score,
     recall_score,
 )
-from sklearn.model_selection import GridSearchCV, StratifiedKFold, train_test_split
+from sklearn.model_selection import (
+    GridSearchCV,
+    StratifiedGroupKFold,
+    StratifiedKFold,
+    train_test_split,
+)
 from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -118,7 +123,8 @@ def _normalize_satisfaction(series: pd.Series) -> pd.Series:
         "non": 0,
         "false": 0,
     }
-    return series.astype(str).str.strip().str.lower().map(mapping)
+    aliases = series.astype(str).str.strip().str.lower().map(mapping)
+    return numeric.fillna(aliases)
 
 
 def validate_training_dataframe(df: pd.DataFrame) -> pd.DataFrame:
@@ -168,9 +174,7 @@ def validate_training_dataframe(df: pd.DataFrame) -> pd.DataFrame:
         )
 
     satisfaction = _normalize_satisfaction(data["satisfaction"])
-    if satisfaction.isna().any():
-        raise ValueError("La colonne 'satisfaction' doit contenir uniquement 0 ou 1.")
-    if not set(satisfaction.astype(int).unique()).issubset({0, 1}):
+    if not satisfaction.isin([0, 1]).all():
         raise ValueError("La colonne 'satisfaction' doit contenir uniquement 0 ou 1.")
     data["satisfaction"] = satisfaction.astype(int)
 
@@ -221,6 +225,7 @@ def _build_pipeline(
     *,
     hidden_layer_sizes=(128, 64, 32),
     alpha=0.001,
+    early_stopping=True,
 ) -> Pipeline:
     preprocessor = ColumnTransformer(
         transformers=[
@@ -237,7 +242,7 @@ def _build_pipeline(
         alpha=float(alpha),
         max_iter=1000,
         random_state=42,
-        early_stopping=True,
+        early_stopping=early_stopping,
         validation_fraction=0.1,
     )
 
@@ -256,19 +261,20 @@ def _tuning_scoring():
     }
 
 
-def _make_model_search(*, cv_splits=DEFAULT_CV_SPLITS, param_grid=None):
+def _make_model_search(*, cv_splits=DEFAULT_CV_SPLITS, param_grid=None, grouped=False):
     if int(cv_splits) < 2:
         raise ValueError("La validation croisée nécessite au moins 2 plis.")
 
     grid = param_grid or DEFAULT_PARAM_GRID
-    cv = StratifiedKFold(
+    splitter = StratifiedGroupKFold if grouped else StratifiedKFold
+    cv = splitter(
         n_splits=int(cv_splits),
         shuffle=True,
         random_state=42,
     )
 
     return GridSearchCV(
-        estimator=_build_pipeline(),
+        estimator=_build_pipeline(early_stopping=not grouped),
         param_grid=grid,
         scoring=_tuning_scoring(),
         refit="f1",
@@ -343,6 +349,12 @@ def _model_selection_payload(search, *, requested_cv_splits: int):
     }
 
 
+def _binary_group_splits(cv, X, y, groups):
+    for train_indices, test_indices in cv.split(X, y, groups):
+        if y.iloc[train_indices].nunique() == y.iloc[test_indices].nunique() == 2:
+            yield train_indices, test_indices
+
+
 def train_model(
     df: pd.DataFrame,
     *,
@@ -357,20 +369,28 @@ def train_model(
     try:
         X = data[FEATURE_COLUMNS].copy()
         y = data["satisfaction"].copy()
-
-        X_train, X_test, y_train, y_test = train_test_split(
-            X,
-            y,
-            test_size=0.2,
-            random_state=42,
-            stratify=y,
-        )
+        grouped = X.duplicated().any()
+        if grouped:
+            groups = X.groupby(FEATURE_COLUMNS, sort=False).ngroup()
+            holdout = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42)
+            split = next(_binary_group_splits(holdout, X, y, groups), None)
+            if split is None:
+                raise ValueError("Les profils répétés ne permettent pas un test avec les deux classes.")
+            train_indices, test_indices = split
+            X_train, X_test = X.iloc[train_indices], X.iloc[test_indices]
+            y_train, y_test = y.iloc[train_indices], y.iloc[test_indices]
+            train_groups = groups.iloc[train_indices]
+            minority_train_count = int(train_groups.groupby(y_train.to_numpy()).nunique().min())
+        else:
+            X_train, X_test, y_train, y_test = train_test_split(
+                X, y, test_size=0.2, random_state=42, stratify=y
+            )
+            minority_train_count = int(y_train.value_counts().min())
 
         requested_cv_splits = int(cv_splits)
         if requested_cv_splits < 2:
             raise ValueError("La validation croisée nécessite au moins 2 plis.")
 
-        minority_train_count = int(y_train.value_counts().min())
         effective_cv_splits = min(requested_cv_splits, minority_train_count)
         if effective_cv_splits < 2:
             raise ValueError(
@@ -380,7 +400,16 @@ def train_model(
         search = _make_model_search(
             cv_splits=effective_cv_splits,
             param_grid=param_grid,
+            grouped=grouped,
         )
+        if grouped:
+            splits = list(_binary_group_splits(search.cv, X_train, y_train, train_groups))
+            if len(splits) != effective_cv_splits:
+                raise ValueError(
+                    "Les profils répétés ne permettent pas une validation croisée "
+                    "avec les deux classes dans chaque pli."
+                )
+            search.cv = splits
         search.fit(X_train, y_train)
 
         # GridSearchCV avec refit='f1' réentraîne le meilleur pipeline
@@ -408,6 +437,7 @@ def train_model(
             "dataset_size": int(len(data)),
             "train_size": int(len(X_train)),
             "test_size": int(len(X_test)),
+            "split_strategy": "grouped" if grouped else "stratified",
             "duplicates_removed": duplicates_removed,
             "cv_folds": int(selection["cv_splits"]),
             "cv_accuracy_mean": float(selection["accuracy_mean"]),
@@ -667,12 +697,9 @@ def load_current_model():
         return None
 
     try:
-        model_path = _resolve_model_path(active_training.model_file)
-        if model_path is None:
-            logger.error("Fichier du modèle actif introuvable : %s", active_training.model_file)
-            return None
-        return joblib.load(model_path)
-    except Exception:
+        model_data, _ = load_model_artifact(active_training.model_file)
+        return model_data
+    except (ValueError, FileNotFoundError):
         logger.exception("Impossible de charger le modèle actif")
         return None
 

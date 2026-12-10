@@ -27,6 +27,9 @@ python manage.py runserver
 
 L'application est ensuite disponible sur `http://127.0.0.1:8000/`.
 
+Pour le portfolio, l'[audit des données, du modèle et du déploiement](AUDIT_PORTFOLIO.md)
+détaille l'origine du CSV, les métriques et la comparaison avec une régression logistique.
+
 ## Configuration locale
 
 Par défaut, le projet reste utilisable en développement. Pour fournir une clé différente :
@@ -58,7 +61,7 @@ Colonnes attendues :
 - `niveau_etudiant` : `L1`, `L2`, `L3`, `M1` ou `M2` ;
 - `satisfaction` : `0` ou `1`.
 
-Le pipeline sépare les données train/test avant d'ajuster les transformations afin d'éviter la fuite de données.
+Le pipeline sépare le train du test avant d'ajuster les transformations. Lorsque le même profil de caractéristiques porte plusieurs étiquettes, ses lignes restent ensemble dans le découpage et dans chaque pli de validation croisée.
 
 ## Génération des données synthétiques
 
@@ -143,17 +146,20 @@ Les anciens entraînements dont le fichier n'existe plus restent visibles comme 
 
 Les nouveaux entraînements utilisent un protocole de sélection qui préserve un véritable jeu de test final :
 
-1. le dataset validé est séparé une seule fois en **train 80 % / test final 20 %**, avec stratification ;
-2. le **grid-search** est exécuté uniquement sur le train avec une validation croisée `StratifiedKFold` reproductible à 3 plis ;
-3. quatre configurations sont comparées : couches `(64, 32)` ou `(128, 64, 32)`, avec `alpha=0.0001` ou `alpha=0.001` ;
-4. le meilleur réglage est choisi selon le **F1-score moyen en validation croisée** ;
-5. ce meilleur pipeline est réentraîné sur tout le train puis évalué **une seule fois** sur le test final qui n'a participé à aucun choix d'hyperparamètres.
+1. Le CSV validé est séparé en **train 80 % / test final 20 %** avec stratification. Pour les profils répétés, le découpage est groupé et la proportion peut varier légèrement.
+2. La recherche utilise uniquement le train avec trois plis stratifiés par défaut. Pour les profils répétés, les plis sont groupés et la validation interne de l'arrêt anticipé est désactivée.
+3. La recherche compare les couches `(64, 32)` et `(128, 64, 32)` avec `alpha=0.0001` et `alpha=0.001`.
+4. Le meilleur **F1 moyen en validation croisée** détermine le réglage à réentraîner, puis le pipeline est évalué sur le test final.
 
 L'artefact `.joblib` V3 enregistre les hyperparamètres retenus, les moyennes et écarts-types CV pour Accuracy/Precision/Recall/F1, ainsi que les résultats des quatre candidats. Les anciens artefacts V1/V2 restent compatibles et activables lorsqu'ils existent physiquement.
 
 ### Compatibilité des anciens artefacts scikit-learn
 
 Les fichiers `.joblib` sont liés à la version de scikit-learn utilisée lors de leur entraînement. Lorsqu'un artefact a été sérialisé avec une autre version, l'application le conserve dans l'historique mais le marque **Version scikit-learn différente** et interdit son activation. Il doit être réentraîné avec l'environnement courant avant d'être utilisé.
+
+## Session de démonstration
+
+La prédiction individuelle de démo utilise le modèle actif. L'accueil affiche le nombre de prédictions de la session, leurs classes et leur confiance moyenne. Les saisies restent hors de l'historique partagé. Une nouvelle session démarre à zéro. Les prédictions individuelles des comptes ordinaires continuent à alimenter l'historique.
 
 ## API REST V1
 

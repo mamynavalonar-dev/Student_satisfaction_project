@@ -56,6 +56,8 @@ def settings_snapshot(env):
         "'middleware': settings.MIDDLEWARE,"
         "'static_backend': settings.STORAGES['staticfiles']['BACKEND'],"
         "'conn_max_age': settings.DATABASES['default'].get('CONN_MAX_AGE'),"
+        "'server_side_cursors_disabled': settings.DATABASES['default'].get('DISABLE_SERVER_SIDE_CURSORS', False),"
+        "'db_options': settings.DATABASES['default'].get('OPTIONS'),"
         "'proxy': settings.SECURE_PROXY_SSL_HEADER"
         "}))\n"
     )
@@ -69,6 +71,16 @@ def settings_snapshot(env):
 
 
 class VercelNeonV174Tests(SimpleTestCase):
+    def test_supabase_transaction_pooler_uses_compatible_postgres_options(self):
+        env = clean_env()
+        env["DATABASE_URL"] = "postgresql://u:p@aws-0-example.pooler.supabase.com:6543/postgres"
+        result = settings_snapshot(env)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        data = json.loads(result.stdout)
+        self.assertTrue(data["server_side_cursors_disabled"])
+        self.assertEqual(data["db_options"]["sslmode"], "require")
+        self.assertIsNone(data["db_options"]["prepare_threshold"])
+
     def test_runtime_manifest_targets_python_312(self):
         project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
         self.assertEqual(project["project"]["requires-python"], "~=3.12.0")
@@ -206,6 +218,38 @@ class VercelNeonV174Tests(SimpleTestCase):
         self.assertIn("manage.py setup_roles", result.stdout)
         self.assertIn("manage.py bootstrap_portfolio", result.stdout)
         self.assertIn("VERCEL_BUILD_DRY_RUN_OK", result.stdout)
+
+    def test_vercel_build_checks_supabase_database_identity(self):
+        env = clean_env()
+        env.update(
+            {
+                "VERCEL_ENV": "production",
+                "VERCEL_BUILD_DRY_RUN": "1",
+                "DATABASE_URL": "postgresql://postgres.testproject:placeholder@aws-0-example.pooler.supabase.com:6543/postgres",
+            }
+        )
+        for migration_url, same_target in (
+            ("postgresql://postgres:placeholder@db.testproject.supabase.co:5432/postgres", True),
+            ("postgresql://postgres.testproject:placeholder@aws-0-example.pooler.supabase.com:5432/postgres", True),
+            ("postgresql://postgres:placeholder@db.otherproject.supabase.co:5432/postgres", False),
+            ("postgresql://postgres:placeholder@db.testproject.supabase.co:5432/otherdb", False),
+            ("postgresql://postgres:placeholder@neon.example/postgres", False),
+        ):
+            with self.subTest(migration_url=migration_url):
+                result = subprocess.run(
+                    [sys.executable, str(VERCEL_BUILD)],
+                    cwd=ROOT,
+                    env={**env, "DATABASE_URL_UNPOOLED": migration_url},
+                    text=True,
+                    capture_output=True,
+                )
+                if same_target:
+                    self.assertEqual(result.returncode, 0, msg=result.stderr)
+                    self.assertIn("VERCEL_BUILD_DRY_RUN_OK", result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0, msg=result.stdout)
+                    self.assertIn("même base Supabase", result.stderr)
+                self.assertNotIn("placeholder", result.stdout + result.stderr)
 
     def test_ci_production_smoke_uses_python_312(self):
         source = CI.read_text(encoding="utf-8")

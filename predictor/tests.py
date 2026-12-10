@@ -778,6 +778,11 @@ class ComplianceV8Tests(TestCase):
         with self.assertRaises(ValueError):
             validate_training_dataframe(invalid)
 
+        invalid = frame.astype({"satisfaction": float})
+        invalid.loc[0, "satisfaction"] = 0.5
+        with self.assertRaisesRegex(ValueError, "uniquement 0 ou 1"):
+            validate_training_dataframe(invalid)
+
     def test_real_training_creates_pipeline_artifact_and_metrics(self):
         import tempfile
         from pathlib import Path
@@ -852,6 +857,50 @@ class ComplianceV8Tests(TestCase):
         ):
             with self.assertRaises(RuntimeError):
                 train_model(frame)
+
+    def test_profiles_with_conflicting_labels_stay_together_during_training(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        import joblib
+        import pandas as pd
+        from sklearn.model_selection import GridSearchCV
+
+        from .neural_network_model import train_model
+
+        frame = pd.DataFrame(self._load_generator().generate_dataset(rows=60))
+        frame = pd.concat(
+            [frame, frame.assign(satisfaction=1 - frame["satisfaction"])],
+            ignore_index=True,
+        )
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (
+                patch("predictor.neural_network_model.BASE_DIR", root),
+                patch("predictor.neural_network_model.MODEL_DIR", root / "models"),
+                patch.object(GridSearchCV, "fit", autospec=True, side_effect=GridSearchCV.fit) as fit,
+            ):
+                _, filename, metrics = train_model(
+                    frame,
+                    param_grid={
+                        "classifier__hidden_layer_sizes": [(8,)],
+                        "classifier__alpha": [0.001],
+                        "classifier__max_iter": [30],
+                    },
+                )
+            artifact = joblib.load(root / filename)
+
+        search, X_train, _ = fit.call_args.args
+        test_profiles = {tuple(row.values()) for row in artifact["explanation_reference"]["features"]}
+        self.assertEqual(metrics["split_strategy"], "grouped")
+        self.assertTrue(test_profiles)
+        self.assertTrue(test_profiles.isdisjoint(X_train.itertuples(index=False, name=None)))
+        for train_indices, validation_indices in search.cv:
+            train_profiles = set(X_train.iloc[train_indices].itertuples(index=False, name=None))
+            validation_profiles = X_train.iloc[validation_indices].itertuples(index=False, name=None)
+            self.assertTrue(train_profiles.isdisjoint(validation_profiles))
 
     def test_database_constraints_reject_invalid_scores_probability_and_level(self):
         from django.db import IntegrityError, transaction

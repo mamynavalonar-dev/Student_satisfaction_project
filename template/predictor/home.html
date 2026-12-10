@@ -19,7 +19,10 @@
             <div class="card stats-card h-100 border-0 shadow-sm">
                 <div class="card-body text-center">
                     <div class="fs-2 fw-bold">{{ total_feedbacks|default:0 }}</div>
-                    <div>{% trans "Prédictions enregistrées" %}</div>
+                    <div>
+                        {% if demo_mode %}{% trans "Prédictions de cette session" %}
+                        {% else %}{% trans "Prédictions enregistrées" %}{% endif %}
+                    </div>
                 </div>
             </div>
         </div>
@@ -72,7 +75,7 @@
                                 <div class="fs-4 fw-bold">{% if active_model.f1 != None %}{{ active_model.f1|floatformat:2 }}%{% else %}N/A{% endif %}</div>
                             </div>
                             <div class="col-6 col-md-3">
-                                <div class="text-muted small">{% trans "Jeu utilisé" %}</div>
+                                <div class="text-muted small">{% trans "Taille du jeu complet" %}</div>
                                 <div class="fs-4 fw-bold">{{ active_model.dataset_size|default:"N/A" }}</div>
                             </div>
                             <div class="col-6 col-md-3">
@@ -80,6 +83,12 @@
                                 <div class="fs-4 fw-bold">{% if average_confidence != None %}{{ average_confidence|floatformat:1 }}%{% else %}N/A{% endif %}</div>
                             </div>
                         </div>
+                        {% if active_model.test_size %}
+                            <p class="text-muted small mt-3 mb-0">
+                                {% if active_model.uses_packaged_dataset %}{% trans "Données synthétiques." %}{% endif %}
+                                {% blocktrans count rows=active_model.test_size %}Scores calculés sur {{ rows }} ligne de test.{% plural %}Scores calculés sur {{ rows }} lignes de test.{% endblocktrans %}
+                            </p>
+                        {% endif %}
                         {% if not active_model.has_detailed_metrics %}
                             <div class="alert alert-light border mt-3 mb-0 small">
                                 Ce modèle est un ancien artefact : les métriques Precision, Recall et F1 apparaîtront après un nouvel entraînement avec le pipeline V1.
@@ -120,7 +129,7 @@
             <div class="row g-4">
                 <div class="col-sm-6 col-lg-3 text-center">
                     <div class="fs-2 mb-2">1️⃣</div>
-                    <h5>Données</h5>
+                    <h5>{% trans "Données" %}</h5>
                     <p class="text-muted mb-0">{% trans "Les caractéristiques du cours et la satisfaction binaire alimentent le jeu d'entraînement." %}</p>
                 </div>
                 <div class="col-sm-6 col-lg-3 text-center">
@@ -131,7 +140,12 @@
                 <div class="col-sm-6 col-lg-3 text-center">
                     <div class="fs-2 mb-2">3️⃣</div>
                     <h5>MLP</h5>
-                    <p class="text-muted mb-0">{% trans "Le réseau (128, 64, 32) apprend à distinguer satisfait et non satisfait." %}</p>
+                    <p class="text-muted mb-0">
+                        {% trans "Le réseau apprend à distinguer les deux classes." %}
+                        {% if model_loaded and active_model.hidden_layers %}
+                            {% blocktrans with layers=active_model.hidden_layers|join:", " %}Neurones par couche cachée ({{ layers }}).{% endblocktrans %}
+                        {% endif %}
+                    </p>
                 </div>
                 <div class="col-sm-6 col-lg-3 text-center">
                     <div class="fs-2 mb-2">4️⃣</div>

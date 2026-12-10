@@ -38,7 +38,7 @@ DJANGO_HSTS_PRELOAD=0
 PORTFOLIO_DEMO_ENABLED=1
 PORTFOLIO_DEMO_USERNAME=portfolio-demo
 PORTFOLIO_DEMO_EMAIL=portfolio-demo@example.invalid
-PORTFOLIO_DEMO_PASSWORD=<mot de passe public de démonstration, 12 caractères minimum>
+PORTFOLIO_DEMO_PASSWORD=<secret du compte de démonstration, 12 caractères minimum>
 PORTFOLIO_MODEL_PATH=deployment/model/portfolio_model.joblib
 ```
 
@@ -149,28 +149,29 @@ Vérifier dans cet ordre :
 1. /health/ retourne HTTP 200.
 2. Les fichiers CSS/JS se chargent sans 404.
 3. Le compte administrateur personnel peut se connecter.
-4. Le compte portfolio peut se connecter.
-5. Une prédiction portfolio réelle fonctionne.
-6. Cette prédiction n'apparaît pas dans StudentFeedback/statistiques.
+4. Le lien /?demo=1 ouvre une session portfolio.
+5. Une prédiction portfolio réelle incrémente le compteur de cette session.
+6. Une seconde session part de zéro et la démo garde les saisies hors de StudentFeedback.
 7. Le compte portfolio ne peut pas modifier son profil, son mot de passe ou son rôle.
 8. L'administration, l'entraînement, les données et les statistiques restent interdits au compte portfolio.
 9. Le changement FR/EN et le thème fonctionnent sur desktop et mobile.
 10. La réinitialisation de mot de passe envoie réellement un e-mail lorsque SMTP est configuré.
 ```
 
-## 11. Identifiants publics dans le portfolio
+## 11. Accès public à la démonstration
 
-Le nom d'utilisateur et le mot de passe du compte de démonstration peuvent être affichés dans le portfolio puisqu'il s'agit volontairement d'un compte public limité.
+Partager le lien `/?demo=1` dans le portfolio. La page utilise le formulaire de connexion de démonstration protégé par CSRF, avec un rôle utilisateur limité.
 
 Ne jamais afficher :
 
 - le mot de passe du superutilisateur ;
+- `PORTFOLIO_DEMO_PASSWORD` ;
 - `DJANGO_SECRET_KEY` ;
 - `DATABASE_URL` ;
 - les secrets SMTP ;
 - des tokens JWT d'administration.
 
-Pour changer le mot de passe public, modifier `PORTFOLIO_DEMO_PASSWORD` dans la plateforme puis relancer :
+Pour renouveler le secret du compte de démonstration, modifier `PORTFOLIO_DEMO_PASSWORD` dans la plateforme puis relancer :
 
 ```text
 python manage.py bootstrap_portfolio
@@ -193,19 +194,21 @@ Après validation de GitHub Actions, fusionner la branche de production vers `ma
 
 Le choix exact de l'hébergeur et ses commandes spécifiques seront ajoutés seulement après sélection de la plateforme.
 
-## 13. Déploiement retenu : Vercel Hobby + Neon Free
-
-La cible du portfolio est **Vercel + Neon**.
+## 13. Déploiement sur Vercel avec Supabase
 
 Vercel utilise le projet Django directement à partir de `manage.py` et de son WSGI. Aucun ancien wrapper `api/index.py` ni rewrite `vercel.json` n'est utilisé.
 
 Le runtime Vercel est fixé à Python 3.12 par `.python-version` et `pyproject.toml`. Le build exécute `scripts/vercel_build.py`.
 
-### Neon
+### Connexion Supabase
 
-Connecter Neon depuis Vercel Marketplace pour **Preview** et **Production**. L'application utilise `DATABASE_URL` au runtime. Si l'intégration expose aussi `DATABASE_URL_UNPOOLED`, le build l'utilise automatiquement pour les migrations et le bootstrap.
+Pour le runtime serverless, utiliser l'URL du **Transaction pooler** sur le port `6543`, avec TLS, dans `DATABASE_URL`. Django désactive les requêtes préparées côté serveur et les curseurs côté serveur pour ce type de connexion Supabase. Régler `DJANGO_DB_CONN_MAX_AGE=0` pour fermer la connexion cliente en fin de requête dans cette configuration.
 
-Activer les branches Neon de Preview afin que les déploiements Preview n'écrivent pas dans la base de production.
+Pour `DATABASE_URL_UNPOOLED`, utiliser la connexion directe lorsque le réseau prend en charge IPv6, ou le **Session pooler** sur le port `5432` pour IPv4. Cette URL sert aux migrations et au bootstrap. Le build vérifie qu'elle vise la même base et la même référence de projet Supabase que `DATABASE_URL`. [Connexions PostgreSQL et poolers Supabase](https://supabase.com/docs/guides/database/connecting-to-postgres)
+
+Configurer une base Supabase distincte pour la Preview. Sur le plan Hobby de Vercel, limiter les deux variables de connexion Preview à la branche Git de test. Le projet Supabase de Preview peut être vide avant le premier build. Django applique ses migrations et initialise le compte de démo pendant le déploiement. [Variables d'environnement Vercel par branche](https://vercel.com/docs/environment-variables/manage-across-environments#5-add-branch-specific-variables)
+
+Si Django utilise uniquement PostgreSQL, désactiver la Data API Supabase ou vérifier les droits des rôles `anon` et `authenticated` et les politiques RLS des tables dans les schémas exposés. [Documentation des politiques RLS](https://supabase.com/docs/guides/database/postgres/row-level-security)
 
 ### Variables applicatives Vercel
 
@@ -222,7 +225,7 @@ DJANGO_HSTS_SECONDS=3600
 PORTFOLIO_DEMO_ENABLED=1
 PORTFOLIO_DEMO_USERNAME=portfolio-demo
 PORTFOLIO_DEMO_EMAIL=portfolio-demo@example.invalid
-PORTFOLIO_DEMO_PASSWORD=<mot de passe public >= 12 caractères>
+PORTFOLIO_DEMO_PASSWORD=<secret défini dans Vercel, au moins 12 caractères>
 PORTFOLIO_MODEL_PATH=deployment/model/portfolio_model.joblib
 ```
 
@@ -241,8 +244,14 @@ Les opérations sont idempotentes.
 
 ### Connexions
 
-Le runtime Vercel utilise la connexion poolée Neon. `DJANGO_DB_CONN_MAX_AGE` vaut 30 secondes par défaut sur Vercel et reste configurable. Les hébergements WSGI traditionnels conservent 600 secondes par défaut et WhiteNoise.
+Le runtime Vercel utilise `DATABASE_URL`. `DJANGO_DB_CONN_MAX_AGE` vaut 30 secondes par défaut sur Vercel et reste configurable. Les hébergements WSGI traditionnels conservent 600 secondes par défaut et WhiteNoise.
+
+### Supervision
+
+`GET/HEAD /live/` vérifie que Django répond sans interroger PostgreSQL. `GET/HEAD /health/` exécute `SELECT 1` dans Supabase et renvoie 503 si la base est indisponible. Le moniteur HTTP peut utiliser `/health/` pour couvrir à la fois l'application et sa base.
+
+Exécuter périodiquement `python manage.py clearsessions` sur la base active. Django supprime alors les sessions expirées et les agrégats de démonstration liés.
 
 ### Ordre de release
 
-Déployer d'abord `feature/production-readiness-v17` comme Preview avec une branche Neon de Preview. Tester `/health/`, le compte démo, une prédiction réelle, les permissions, les statiques, FR/EN, thème et mobile. Après validation seulement : fusion vers `main`, CI verte sur `main`, déploiement Production, smoke tests publics, puis tag final.
+Vérifier les variables de la branche Preview, puis lancer son déploiement avec une base isolée. Tester `/live/`, `/health/`, l'accès public par `/?demo=1`, l'incrément après prédiction, l'isolation dans un autre navigateur, les permissions, les statiques et FR/EN. Valider ensuite la CI et répéter ces vérifications sur la Production. Conserver l'ancien déploiement et la sauvegarde jusqu'à confirmation du bon fonctionnement. [Intégration Git de Vercel](https://vercel.com/docs/git)

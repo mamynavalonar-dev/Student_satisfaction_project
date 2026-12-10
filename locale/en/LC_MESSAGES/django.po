@@ -254,6 +254,31 @@ msgstr "Django Admin"
 msgid "Données"
 msgstr "Data"
 
+msgid "Prédictions de cette session"
+msgstr "Predictions in this session"
+
+msgid "Taille du jeu complet"
+msgstr "Full dataset size"
+
+msgid "Données synthétiques."
+msgstr "Synthetic data."
+
+#, python-format
+msgid "Scores calculés sur %(rows)s ligne de test."
+msgid_plural "Scores calculés sur %(rows)s lignes de test."
+msgstr[0] "Scores measured on %(rows)s test row."
+msgstr[1] "Scores measured on %(rows)s test rows."
+
+msgid "Le réseau apprend à distinguer les deux classes."
+msgstr "The network learns to distinguish between the two classes."
+
+#, python-format
+msgid "Neurones par couche cachée (%(layers)s)."
+msgstr "Neurons per hidden layer (%(layers)s)."
+
+msgid "Cette prédiction est comptée dans votre session de démo. Les saisies restent hors de l’historique partagé."
+msgstr "This prediction counts toward your demo session. Your inputs stay out of the shared history."
+
 msgid "Déconnexion"
 msgstr "Sign out"
 

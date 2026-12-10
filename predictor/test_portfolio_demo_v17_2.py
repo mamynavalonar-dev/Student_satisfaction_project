@@ -7,7 +7,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.management import call_command
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from accounts.demo import is_portfolio_demo_user
@@ -136,11 +136,25 @@ class PortfolioDemoV172Tests(TestCase):
             patch("predictor.views.get_local_explanation", return_value=None),
         ):
             response = self.client.post(reverse("predict"), payload)
+            self.client.post(reverse("predict"), {**payload, "interactivite": "0"})
+            dashboard = self.client.get(reverse("home"))
+            other_visitor = Client()
+            other_visitor.force_login(demo)
+            other_dashboard = other_visitor.get(reverse("home"))
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["prediction_result"], result)
+        self.assertEqual(dashboard.context["total_feedbacks"], 1)
+        self.assertEqual(dashboard.context["satisfied_count"], 1)
+        self.assertEqual(dashboard.context["average_confidence"], 87.2)
+        self.assertIn("no-store", dashboard.headers["Cache-Control"])
+        self.assertEqual(other_dashboard.context["total_feedbacks"], 0)
         self.assertEqual(StudentFeedback.objects.count(), 0)
         self.assertEqual(Notification.objects.filter(user=demo).count(), 0)
+        self.client.post(reverse("logout"))
+        self.client.force_login(demo)
+        fresh_dashboard = self.client.get(reverse("home"))
+        self.assertEqual(fresh_dashboard.context["total_feedbacks"], 0)
 
     def test_normal_user_prediction_keeps_existing_persistence(self):
         user = self.make_user("normal-v172-user", ROLE_USER)
@@ -174,10 +188,12 @@ class PortfolioDemoV172Tests(TestCase):
 
     def test_bootstrap_command_is_idempotent_and_activates_packaged_model(self):
         call_command("bootstrap_portfolio")
+        User = get_user_model()
+        password_hash = User.objects.get(username=DEMO_USERNAME).password
         call_command("bootstrap_portfolio")
 
-        User = get_user_model()
         demo = User.objects.get(username=DEMO_USERNAME)
+        self.assertEqual(demo.password, password_hash)
 
         self.assertTrue(demo.check_password(DEMO_PASSWORD))
         self.assertFalse(demo.is_staff)
