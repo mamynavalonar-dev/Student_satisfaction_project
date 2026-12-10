@@ -194,25 +194,19 @@ Après validation de GitHub Actions, fusionner la branche de production vers `ma
 
 Le choix exact de l'hébergeur et ses commandes spécifiques seront ajoutés seulement après sélection de la plateforme.
 
-## 13. Déploiement sur Vercel avec PostgreSQL
+## 13. Déploiement sur Vercel avec Supabase
 
 Vercel utilise le projet Django directement à partir de `manage.py` et de son WSGI. Aucun ancien wrapper `api/index.py` ni rewrite `vercel.json` n'est utilisé.
 
 Le runtime Vercel est fixé à Python 3.12 par `.python-version` et `pyproject.toml`. Le build exécute `scripts/vercel_build.py`.
 
-### Neon
-
-Connecter Neon depuis Vercel Marketplace pour **Preview** et **Production**. L'application utilise `DATABASE_URL` au runtime. Si l'intégration expose aussi `DATABASE_URL_UNPOOLED`, le build l'utilise automatiquement pour les migrations et le bootstrap.
-
-Activer les branches Neon de Preview afin que les déploiements Preview n'écrivent pas dans la base de production.
-
-### Supabase
+### Connexion Supabase
 
 Pour le runtime serverless, utiliser l'URL du **Transaction pooler** sur le port `6543`, avec TLS, dans `DATABASE_URL`. Django désactive les requêtes préparées côté serveur et les curseurs côté serveur pour ce type de connexion Supabase. Régler `DJANGO_DB_CONN_MAX_AGE=0` pour fermer la connexion cliente en fin de requête dans cette configuration.
 
-Pour `DATABASE_URL_UNPOOLED`, utiliser la connexion directe lorsque le réseau prend en charge IPv6, ou le **Session pooler** sur le port `5432` pour IPv4. Cette URL vise le même projet Supabase et sert aux migrations et au bootstrap. Configurer les deux URL pour chaque environnement Vercel utilisé par le projet. Une Preview doit viser une base distincte de Production. [Connexions PostgreSQL et poolers Supabase](https://supabase.com/docs/guides/database/connecting-to-postgres)
+Pour `DATABASE_URL_UNPOOLED`, utiliser la connexion directe lorsque le réseau prend en charge IPv6, ou le **Session pooler** sur le port `5432` pour IPv4. Cette URL sert aux migrations et au bootstrap. Le build vérifie qu'elle vise la même base et la même référence de projet Supabase que `DATABASE_URL`. [Connexions PostgreSQL et poolers Supabase](https://supabase.com/docs/guides/database/connecting-to-postgres)
 
-**Avant de changer la base active**, sauvegarder les bases accessibles et comparer, en lecture seule, le schéma Django, la dernière migration et les comptes de lignes des utilisateurs, des avis, des modèles et des notifications. Distinguer une base initialisée par `migrate` et `bootstrap_portfolio` d'une restauration de données. En cas de transfert nécessaire, restaurer d'abord dans une destination de test et valider les comptes, les relations et les séquences. Si les deux bases ont des écritures utiles, rapprocher les données avant toute restauration ou bascule. [Guide de migration Neon vers Supabase](https://supabase.com/kb/guides/migrate-from-neon)
+Configurer une base Supabase distincte pour la Preview. Sur le plan Hobby de Vercel, limiter les deux variables de connexion Preview à la branche Git de test. Le projet Supabase de Preview peut être vide avant le premier build. Django applique ses migrations et initialise le compte de démo pendant le déploiement. [Variables d'environnement Vercel par branche](https://vercel.com/docs/environment-variables/manage-across-environments#5-add-branch-specific-variables)
 
 Si Django utilise uniquement PostgreSQL, désactiver la Data API Supabase ou vérifier les droits des rôles `anon` et `authenticated` et les politiques RLS des tables dans les schémas exposés. [Documentation des politiques RLS](https://supabase.com/docs/guides/database/postgres/row-level-security)
 
@@ -254,7 +248,7 @@ Le runtime Vercel utilise `DATABASE_URL`. `DJANGO_DB_CONN_MAX_AGE` vaut 30 secon
 
 ### Supervision
 
-`GET/HEAD /live/` vérifie que Django répond sans réveiller PostgreSQL. `GET/HEAD /health/` exécute `SELECT 1` et renvoie 503 si PostgreSQL est indisponible. Garder un contrôle de la base à une fréquence adaptée en complément du moniteur HTTP. Une sonde SQL fréquente peut réduire le temps d'inactivité du calcul Neon. [Archivage des branches Neon](https://neon.com/docs/guides/branch-archiving)
+`GET/HEAD /live/` vérifie que Django répond sans interroger PostgreSQL. `GET/HEAD /health/` exécute `SELECT 1` dans Supabase et renvoie 503 si la base est indisponible. Le moniteur HTTP peut utiliser `/health/` pour couvrir à la fois l'application et sa base.
 
 Exécuter périodiquement `python manage.py clearsessions` sur la base active. Django supprime alors les sessions expirées et les agrégats de démonstration liés.
 

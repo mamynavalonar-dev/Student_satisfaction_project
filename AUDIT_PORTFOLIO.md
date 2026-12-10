@@ -110,7 +110,7 @@ Le test dans Chrome a aussi reproduit un défaut FR/EN après un retour vers l'a
 
 [Commit GitHub](https://github.com/mamynavalonar-dev/Student_satisfaction_project/commit/138c42071ef2bd21db986f429f8f358b9cdf15c7) · [Santé du site public](https://student-satisfaction-project-mamynavalonar-dev.vercel.app/health/)
 
-Le [guide de déploiement](DEPLOYMENT.md#13-déploiement-sur-vercel-avec-postgresql) précise la configuration Supabase, les vérifications avant restauration et la séparation des environnements. Le nouveau `/live/` vérifie Django sans interroger la base. `/health/` reste disponible pour contrôler PostgreSQL. Le passage d'un fournisseur à l'autre demande de vérifier le contenu des deux bases et de préparer une sauvegarde.
+Le [guide de déploiement](DEPLOYMENT.md#13-déploiement-sur-vercel-avec-supabase) précise la configuration Supabase et la séparation des environnements. Le nouveau `/live/` vérifie Django sans interroger la base. `/health/` reste disponible pour contrôler PostgreSQL. Le build contrôle que les migrations et le site utilisent la même base Supabase.
 
 Deux limites de Vercel subsistent pour les rôles privilégiés. Le réentraînement depuis le site écrit l'artefact sur le système de fichiers du serveur, qui ne fournit pas de stockage durable sur Vercel. Le téléchargement d'un lot requiert actuellement que le fichier temporaire soit disponible sur l'instance qui traite la seconde requête. Le chemin public de démo utilise l'artefact packagé et PostgreSQL. [Runtime et système de fichiers Vercel](https://vercel.com/docs/functions/runtimes)
 

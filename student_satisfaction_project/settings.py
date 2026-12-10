@@ -56,7 +56,7 @@ def _unique_nonempty(values):
     )
 
 
-# V17.4 — Vercel + Neon
+# Vercel et PostgreSQL
 IS_VERCEL = os.environ.get("VERCEL", "").strip() == "1"
 VERCEL_HOSTS = _unique_nonempty(
     [

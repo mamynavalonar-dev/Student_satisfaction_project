@@ -219,6 +219,38 @@ class VercelNeonV174Tests(SimpleTestCase):
         self.assertIn("manage.py bootstrap_portfolio", result.stdout)
         self.assertIn("VERCEL_BUILD_DRY_RUN_OK", result.stdout)
 
+    def test_vercel_build_checks_supabase_database_identity(self):
+        env = clean_env()
+        env.update(
+            {
+                "VERCEL_ENV": "production",
+                "VERCEL_BUILD_DRY_RUN": "1",
+                "DATABASE_URL": "postgresql://postgres.testproject:placeholder@aws-0-example.pooler.supabase.com:6543/postgres",
+            }
+        )
+        for migration_url, same_target in (
+            ("postgresql://postgres:placeholder@db.testproject.supabase.co:5432/postgres", True),
+            ("postgresql://postgres.testproject:placeholder@aws-0-example.pooler.supabase.com:5432/postgres", True),
+            ("postgresql://postgres:placeholder@db.otherproject.supabase.co:5432/postgres", False),
+            ("postgresql://postgres:placeholder@db.testproject.supabase.co:5432/otherdb", False),
+            ("postgresql://postgres:placeholder@neon.example/postgres", False),
+        ):
+            with self.subTest(migration_url=migration_url):
+                result = subprocess.run(
+                    [sys.executable, str(VERCEL_BUILD)],
+                    cwd=ROOT,
+                    env={**env, "DATABASE_URL_UNPOOLED": migration_url},
+                    text=True,
+                    capture_output=True,
+                )
+                if same_target:
+                    self.assertEqual(result.returncode, 0, msg=result.stderr)
+                    self.assertIn("VERCEL_BUILD_DRY_RUN_OK", result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0, msg=result.stdout)
+                    self.assertIn("même base Supabase", result.stderr)
+                self.assertNotIn("placeholder", result.stdout + result.stderr)
+
     def test_ci_production_smoke_uses_python_312(self):
         source = CI.read_text(encoding="utf-8")
         production = source.split("production-smoke:", 1)[1]
