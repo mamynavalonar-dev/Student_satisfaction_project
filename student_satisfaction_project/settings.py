@@ -256,6 +256,15 @@ if DATABASE_URL:
             conn_health_checks=IS_PRODUCTION,
         )
     }
+    database = DATABASES["default"]
+    host = database.get("HOST", "")
+    if str(database.get("PORT")) == "6543" and host.endswith(
+        (".pooler.supabase.com", ".supabase.co")
+    ):
+        database["DISABLE_SERVER_SIDE_CURSORS"] = True
+        connection_options = database.setdefault("OPTIONS", {})
+        connection_options["prepare_threshold"] = None
+        connection_options.setdefault("sslmode", "require")
 elif IS_PRODUCTION:
     raise ImproperlyConfigured(
         "DATABASE_URL PostgreSQL est obligatoire en production."

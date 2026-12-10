@@ -111,6 +111,18 @@ class ModelTraining(models.Model):
     class Meta:
         ordering = ['-training_date']
 
+
+class DemoPredictionStats(models.Model):
+    session = models.OneToOneField(
+        "sessions.Session",
+        on_delete=models.CASCADE,
+        primary_key=True,
+    )
+    total = models.PositiveIntegerField(default=0)
+    satisfied = models.PositiveIntegerField(default=0)
+    confidence_sum = models.FloatField(default=0)
+
+
 class Notification(models.Model):
     LEVEL_CHOICES = [
         ("info", "Information"),

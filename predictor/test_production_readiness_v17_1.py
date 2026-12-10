@@ -215,6 +215,15 @@ class ProductionReadinessV1711Tests(SimpleTestCase):
 
 
 class HealthEndpointV1711Tests(TestCase):
+    @patch("student_satisfaction_project.health._database_ready")
+    def test_liveness_does_not_query_postgres(self, ready):
+        for method in (self.client.get, self.client.head):
+            with self.subTest(method=method.__name__):
+                response = method(reverse("liveness"))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["Cache-Control"], "no-store")
+        ready.assert_not_called()
+
     def test_health_returns_ok_when_database_is_ready(self):
         response = self.client.get(
             reverse("health")

@@ -15,12 +15,13 @@ from django.contrib.auth import get_user_model, login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Avg, Q
+from django.db.models import Avg, F, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
 from accounts.demo import is_portfolio_demo_user
@@ -37,7 +38,7 @@ from .forms import (
     StudentFeedbackEditForm,
     TrainingForm,
 )
-from .models import ModelTraining, Notification, StudentFeedback
+from .models import DemoPredictionStats, ModelTraining, Notification, StudentFeedback
 from .notifications import notify_user
 from .utils_explain import get_global_importance, get_local_explanation
 from .neural_network_model import (
@@ -317,6 +318,11 @@ def _active_model_summary(model_data=None):
         "dataset_size": metrics.get("dataset_size") or (training.dataset_size if training else None),
         "train_size": metrics.get("train_size"),
         "test_size": metrics.get("test_size"),
+        "hidden_layers": metrics.get("selected_hidden_layer_sizes"),
+        "uses_packaged_dataset": bool(
+            model_data and training
+            and training.model_file == "deployment/model/portfolio_model.joblib"
+        ),
         "duplicates_removed": metrics.get("duplicates_removed"),
         "training_date": training.training_date if training else None,
         "has_detailed_metrics": any(
@@ -358,18 +364,30 @@ def _average_prediction_confidence(feedbacks):
 
 
 @login_required(login_url="login_register")
+@never_cache
 def home(request):
-    feedbacks = StudentFeedback.objects.all()
-    total_feedbacks = feedbacks.count()
-    satisfied_count = feedbacks.filter(predicted_satisfaction=True).count()
+    demo_mode = is_portfolio_demo_user(request.user)
+    if demo_mode:
+        stats = DemoPredictionStats.objects.filter(
+            session_id=request.session.session_key
+        ).first()
+        total_feedbacks = stats.total if stats else 0
+        satisfied_count = stats.satisfied if stats else 0
+        average_confidence = stats.confidence_sum / total_feedbacks if total_feedbacks else None
+    else:
+        feedbacks = StudentFeedback.objects.all()
+        total_feedbacks = feedbacks.count()
+        satisfied_count = feedbacks.filter(predicted_satisfaction=True).count()
+        average_confidence = _average_prediction_confidence(feedbacks)
+
     unsatisfied_count = total_feedbacks - satisfied_count
     satisfaction_rate = (satisfied_count / total_feedbacks * 100) if total_feedbacks else 0
-    average_confidence = _average_prediction_confidence(feedbacks)
 
     model_data = load_current_model()
     active_model = _active_model_summary(model_data)
 
     context = {
+        "demo_mode": demo_mode,
         "total_feedbacks": total_feedbacks,
         "satisfied_count": satisfied_count,
         "unsatisfied_count": unsatisfied_count,
@@ -382,7 +400,9 @@ def home(request):
 
 
 @login_required(login_url="login_register")
+@never_cache
 def predict(request):
+    demo_mode = is_portfolio_demo_user(request.user)
     if request.method == "POST":
         form = PredictionForm(request.POST)
         if form.is_valid():
@@ -412,7 +432,23 @@ def predict(request):
                             "Impossible de calculer l'explication locale de la prédiction"
                         )
 
-                    if not is_portfolio_demo_user(request.user):
+                    if demo_mode:
+                        satisfied = int(prediction_result["prediction"])
+                        confidence = float(prediction_result["prediction_probability"])
+                        DemoPredictionStats.objects.update_or_create(
+                            session_id=request.session.session_key,
+                            defaults={
+                                "total": F("total") + 1,
+                                "satisfied": F("satisfied") + satisfied,
+                                "confidence_sum": F("confidence_sum") + confidence,
+                            },
+                            create_defaults={
+                                "total": 1,
+                                "satisfied": satisfied,
+                                "confidence_sum": confidence,
+                            },
+                        )
+                    else:
                         feedback = StudentFeedback.objects.create(
                             qualite_enseignement=input_data["qualite_enseignement"],
                             charge_travail=input_data["charge_travail"],
@@ -443,6 +479,7 @@ def predict(request):
                             "prediction_result": prediction_result,
                             "input_data": input_data,
                             "prediction_explanation": prediction_explanation,
+                            "demo_mode": demo_mode,
                         },
                     )
             except Exception:
@@ -454,7 +491,7 @@ def predict(request):
     else:
         form = PredictionForm()
 
-    return render(request, "predictor/predict.html", {"form": form})
+    return render(request, "predictor/predict.html", {"form": form, "demo_mode": demo_mode})
 
 
 

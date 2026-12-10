@@ -56,6 +56,8 @@ def settings_snapshot(env):
         "'middleware': settings.MIDDLEWARE,"
         "'static_backend': settings.STORAGES['staticfiles']['BACKEND'],"
         "'conn_max_age': settings.DATABASES['default'].get('CONN_MAX_AGE'),"
+        "'server_side_cursors_disabled': settings.DATABASES['default'].get('DISABLE_SERVER_SIDE_CURSORS', False),"
+        "'db_options': settings.DATABASES['default'].get('OPTIONS'),"
         "'proxy': settings.SECURE_PROXY_SSL_HEADER"
         "}))\n"
     )
@@ -69,6 +71,16 @@ def settings_snapshot(env):
 
 
 class VercelNeonV174Tests(SimpleTestCase):
+    def test_supabase_transaction_pooler_uses_compatible_postgres_options(self):
+        env = clean_env()
+        env["DATABASE_URL"] = "postgresql://u:p@aws-0-example.pooler.supabase.com:6543/postgres"
+        result = settings_snapshot(env)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        data = json.loads(result.stdout)
+        self.assertTrue(data["server_side_cursors_disabled"])
+        self.assertEqual(data["db_options"]["sslmode"], "require")
+        self.assertIsNone(data["db_options"]["prepare_threshold"])
+
     def test_runtime_manifest_targets_python_312(self):
         project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
         self.assertEqual(project["project"]["requires-python"], "~=3.12.0")

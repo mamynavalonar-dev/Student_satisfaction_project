@@ -151,6 +151,14 @@
                 );
             }
 
+            const cacheControl = response.headers.get("cache-control") || "";
+            if (
+                /(?:^|,)\s*no-store\b/i.test(cacheControl)
+                && CACHE.get(key)?.promise === promise
+            ) {
+                CACHE.delete(key);
+            }
+
             const html = await response.text();
             const finalUrl = new URL(
                 response.url || key,
@@ -1014,6 +1022,13 @@
         syncNavigation(
             payload.finalUrl
         );
+
+        const nextPath = payload.finalUrl.pathname + payload.finalUrl.search;
+        document.querySelectorAll(
+            '.app-locale-switch input[name="next"], .mobile-drawer-locale input[name="next"]'
+        ).forEach((input) => {
+            input.value = nextPath;
+        });
 
         if (
             historyMode === "push"

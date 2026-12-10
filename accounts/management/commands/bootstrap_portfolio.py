@@ -97,7 +97,8 @@ class Command(BaseCommand):
                 + "; ".join(exc.messages)
             ) from exc
 
-        user.set_password(password)
+        if not user.pk or not user.check_password(password):
+            user.set_password(password)
         user.save()
         user.user_permissions.clear()
         assign_role(user, ROLE_USER)

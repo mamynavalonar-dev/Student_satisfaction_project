@@ -24,3 +24,10 @@ def health_check(request):
     )
     response["Cache-Control"] = "no-store"
     return response
+
+
+@require_http_methods(["GET", "HEAD"])
+def liveness_check(request):
+    response = JsonResponse({"status": "ok"})
+    response["Cache-Control"] = "no-store"
+    return response
