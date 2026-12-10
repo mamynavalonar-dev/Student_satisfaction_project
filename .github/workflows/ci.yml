@@ -182,6 +182,8 @@ jobs:
           "
 
       - name: Smoke test demo sessions on PostgreSQL
+        env:
+          DJANGO_STATIC_ROOT: /tmp/student-satisfaction-static-production-ci
         run: |
           python manage.py shell -c "
           from django.test import Client
